@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Stockly — Inventory & Scanner</title>
+<meta name="description" content="Inventory management with built-in barcode/QR scanner, owner dashboard, and email checkout notifications." />
+<script src="https://unpkg.com/html5-qrcode" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel-2:#1f232c; --text:#e7ecf3; --muted:#9aa3b2;
+    --accent:#5b8cff; --accent-2:#34d399; --danger:#ef4444; --border:#262b36; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif}
+  a{color:var(--accent)}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid var(--border);background:var(--panel);position:sticky;top:0;z-index:10}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.3px}
+  .brand-dot{width:12px;height:12px;border-radius:3px;background:var(--accent)}
+  nav{display:flex;gap:8px;flex-wrap:wrap}
+  .btn{background:var(--panel-2);color:var(--text);border:1px solid var(--border);padding:9px 14px;border-radius:10px;cursor:pointer;font-size:14px;transition:.15s}
+  .btn:hover{border-color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#0b1020;font-weight:600}
+  .btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .btn.ghost{background:transparent}
+  main{max-width:1200px;margin:0 auto;padding:24px}
+  .page{display:none}.page.active{display:block}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+  .grid{display:grid;gap:16px}
+  .grid.cols-2{grid-template-columns:1fr 1fr}
+  .grid.cols-3{grid-template-columns:repeat(3,1fr)}
+  .grid.cols-4{grid-template-columns:repeat(4,1fr)}
+  @media(max-width:820px){.grid.cols-2,.grid.cols-3,.grid.cols-4{grid-template-columns:1fr}}
+  h1,h2,h3{margin:0 0 10px}
+  h1{font-size:22px}h2{font-size:18px}h3{font-size:15px;color:var(--muted);font-weight:600}
+  label{display:block;font-size:13px;color:var(--muted);margin:8px 0 4px}
+  input,select{width:100%;padding:10px 12px;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:10px;font-size:14px}
+  input:focus,select:focus{outline:none;border-color:var(--accent)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:10px;border-bottom:1px solid var(--border);text-align:left}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+  .stat{display:flex;flex-direction:column;gap:6px}
+  .stat .val{font-size:28px;font-weight:700;color:var(--accent)}
+  .pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600}
+  .pill.ok{background:rgba(52,211,153,.15);color:var(--accent-2)}
+  .pill.low{background:rgba(239,68,68,.15);color:var(--danger)}
+  .pill.mid{background:rgba(91,140,255,.15);color:var(--accent)}
+  #reader{width:100%;max-width:480px;margin:0 auto;border-radius:12px;overflow:hidden}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .toast{position:fixed;bottom:20px;right:20px;background:var(--panel-2);border:1px solid var(--border);padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.4);z-index:50;animation:slide .25s ease}
+  @keyframes slide{from{transform:translateY(20px);opacity:0}to{transform:none;opacity:1}}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:40}
+  .modal-bg.show{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:22px;max-width:420px;width:92%}
+  .swatch{width:30px;height:30px;border-radius:8px;border:2px solid transparent;cursor:pointer;display:inline-block;margin:4px}
+  .swatch.active{border-color:#fff}
+  .muted{color:var(--muted);font-size:13px}
+  .empty{text-align:center;padding:30px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-dot"></span> Stockly</div>
+  <nav>
+    <button class="btn" data-go="scanner">Scanner</button>
+    <button class="btn" data-go="settings">Settings</button>
+    <button class="btn primary" id="ownerBtn">Owner Panel</button>
+  </nav>
+</header>
+
+<main>
+  <!-- SCANNER PAGE -->
+  <section id="page-scanner" class="page active">
+    <div class="card">
+      <h1>Scan to Check Out or Add</h1>
+      <p class="muted">Point your camera at a barcode or QR code. If the item exists, it will be checked out and the owner will be notified by email. If not, you'll be prompted to add it.</p>
+      <div id="reader"></div>
+      <div class="row" style="justify-content:center;margin-top:12px">
+        <button class="btn" id="startScan">Start Camera</button>
+        <button class="btn" id="stopScan">Stop</button>
+        <button class="btn ghost" id="manualBtn">Enter Code Manually</button>
+      </div>
+    </div>
+    <div class="grid cols-3">
+      <div class="card stat"><h3>Items in Stock</h3><div class="val" id="sStock">0</div></div>
+      <div class="card stat"><h3>Unique Products</h3><div class="val" id="sUnique">0</div></div>
+      <div class="card stat"><h3>Checkouts Today</h3><div class="val" id="sToday">0</div></div>
+    </div>
+  </section>
+
+  <!-- OWNER PAGE -->
+  <section id="page-owner" class="page">
+    <div class="grid cols-4">
+      <div class="card stat"><h3>Total Stock</h3><div class="val" id="oStock">0</div></div>
+      <div class="card stat"><h3>Products</h3><div class="val" id="oProducts">0</div></div>
+      <div class="card stat"><h3>Total Sales</h3><div class="val" id="oSales">$0</div></div>
+      <div class="card stat"><h3>Active Sessions</h3><div class="val" id="oOnline">1</div></div>
+    </div>
+    <div class="grid cols-2">
+      <div class="card"><h2>Sales (last 14 days)</h2><canvas id="chartSales" height="160"></canvas></div>
+      <div class="card"><h2>Stock by Item</h2><canvas id="chartStock" height="160"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h2>Inventory</h2>
+        <button class="btn primary" id="addManualBtn">+ Add Item</button>
+      </div>
+      <table><thead><tr><th>Code</th><th>Name</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr></thead>
+      <tbody id="invTable"></tbody></table>
+    </div>
+    <div class="card">
+      <h2>Recent Checkouts</h2>
+      <table><thead><tr><th>Time</th><th>Code</th><th>Item</th><th>Price</th></tr></thead><tbody id="logTable"></tbody></table>
+    </div>
+  </section>
+
+  <!-- SETTINGS PAGE -->
+  <section id="page-settings" class="page">
+    <div class="card">
+      <h1>Settings</h1>
+      <label>Notification Email (sent on every checkout)</label>
+      <input id="setEmail" type="email" placeholder="owner@example.com" />
+      <p class="muted">First time? Submit a checkout once — FormSubmit will email you a confirmation link to activate notifications. After confirming, all checkouts arrive automatically.</p>
+
+      <label style="margin-top:14px">Store Name (shown in emails)</label>
+      <input id="setStore" type="text" placeholder="My Store" />
+
+      <div class="row" style="margin-top:14px"><button class="btn primary" id="saveSettings">Save Settings</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Change Owner PIN</h2>
+      <label>New PIN (digits only)</label>
+      <input id="newPin" type="password" inputmode="numeric" pattern="[0-9]*" />
+      <label>Confirm New PIN</label>
+      <input id="newPin2" type="password" inputmode="numeric" pattern="[0-9]*" />
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="changePin">Update PIN</button></div>
+    </div>
+
+    <div class="card">
+      <h2>Color Scheme</h2>
+      <p class="muted">Pick a theme.</p>
+      <div id="themes"></div>
+    </div>
+
+    <div class="card">
+      <h2>Data</h2>
+      <div class="row">
+        <button class="btn" id="exportBtn">Export JSON</button>
+        <button class="btn danger" id="resetBtn">Reset Everything</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- PIN modal -->
+<div class="modal-bg" id="pinModal">
+  <div class="modal">
+    <h2>Enter Owner PIN</h2>
+    <input id="pinInput" type="password" inputmode="numeric" placeholder="••••••" />
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost" data-close-modal>Cancel</button>
+      <button class="btn primary" id="pinSubmit">Unlock</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add item modal -->
+<div class="modal-bg" id="addModal">
+  <div class="modal">
+    <h2 id="addTitle">Add New Item</h2>
+    <label>Barcode / QR Code</label>
+    <input id="addCode" />
+    <label>Item Name</label>
+    <input id="addName" />
+    <label>Price ($)</label>
+    <input id="addPrice" type="number" step="0.01" value="0" />
+    <label>Initial Stock</label>
+    <input id="addStock" type="number" value="10" />
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn ghost" data-close-modal>Cancel</button>
+      <button class="btn primary" id="addSubmit">Save Item</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- Storage ----------
+const DEFAULTS = {
+  inventory: {}, // code -> {code,name,price,stock}
+  log: [],       // {time, code, name, price}
+  settings: { email:"", store:"My Store", pin:"192121", theme:"midnight" }
+};
+const S = JSON.parse(localStorage.getItem("stockly") || "null") || structuredClone(DEFAULTS);
+function save(){ localStorage.setItem("stockly", JSON.stringify(S)); }
+
+// ---------- Themes ----------
+const THEMES = {
+  midnight: { bg:"#0f1115", panel:"#171a21", panel2:"#1f232c", text:"#e7ecf3", muted:"#9aa3b2", accent:"#5b8cff", border:"#262b36" },
+  forest:   { bg:"#0b1410", panel:"#13211b", panel2:"#1b2e25", text:"#e8f3ec", muted:"#9bb3a4", accent:"#34d399", border:"#1f3a2e" },
+  sunset:   { bg:"#1a0f12", panel:"#251417", panel2:"#311a1f", text:"#f6e9ea", muted:"#c2a4a8", accent:"#f97316", border:"#3b1f25" },
+  paper:    { bg:"#f5f3ee", panel:"#ffffff", panel2:"#f0ece3", text:"#1a1a1a", muted:"#6b6b6b", accent:"#2563eb", border:"#d9d4c7" },
+  violet:   { bg:"#0f0a1a", panel:"#1a1230", panel2:"#241942", text:"#ede7fb", muted:"#a99fc4", accent:"#a78bfa", border:"#2c2150" }
+};
+function applyTheme(name){
+  const t = THEMES[name] || THEMES.midnight;
+  const r = document.documentElement.style;
+  r.setProperty("--bg",t.bg); r.setProperty("--panel",t.panel); r.setProperty("--panel-2",t.panel2);
+  r.setProperty("--text",t.text); r.setProperty("--muted",t.muted); r.setProperty("--accent",t.accent); r.setProperty("--border",t.border);
+  S.settings.theme = name; save();
+  document.querySelectorAll(".swatch").forEach(s=>s.classList.toggle("active", s.dataset.theme===name));
+}
+function renderThemes(){
+  const el = document.getElementById("themes"); el.innerHTML="";
+  Object.entries(THEMES).forEach(([k,v])=>{
+    const d = document.createElement("div"); d.style.display="inline-block";d.style.textAlign="center";d.style.marginRight="12px";
+    d.innerHTML = `<div class="swatch ${k===S.settings.theme?'active':''}" data-theme="${k}" style="background:${v.accent}"></div><div class="muted" style="font-size:12px">${k}</div>`;
+    d.querySelector(".swatch").onclick = ()=>applyTheme(k);
+    el.appendChild(d);
+  });
+}
+
+// ---------- Navigation ----------
+function go(page){
+  document.querySelectorAll(".page").forEach(p=>p.classList.remove("active"));
+  document.getElementById("page-"+page).classList.add("active");
+  if(page==="owner") renderOwner();
+  if(page==="scanner") renderScannerStats();
+  if(page==="settings") renderSettings();
+}
+document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
+document.querySelectorAll("[data-close-modal]").forEach(b=>b.onclick=()=>b.closest(".modal-bg").classList.remove("show"));
+
+// ---------- Owner unlock ----------
+document.getElementById("ownerBtn").onclick = ()=>{
+  document.getElementById("pinModal").classList.add("show");
+  document.getElementById("pinInput").value="";
+  setTimeout(()=>document.getElementById("pinInput").focus(),50);
+};
+document.getElementById("pinSubmit").onclick = ()=>{
+  if(document.getElementById("pinInput").value === S.settings.pin){
+    document.getElementById("pinModal").classList.remove("show");
+    go("owner");
+  } else toast("Incorrect PIN");
+};
+document.getElementById("pinInput").addEventListener("keydown",e=>{if(e.key==="Enter")document.getElementById("pinSubmit").click()});
+
+// ---------- Toast ----------
+function toast(msg){
+  const t = document.createElement("div"); t.className="toast"; t.textContent=msg;
+  document.body.appendChild(t); setTimeout(()=>t.remove(),2800);
+}
+
+// ---------- Scanner ----------
+let scanner=null, lastCode="", lastTime=0;
+function startScanner(){
+  if(scanner){ try{scanner.clear()}catch{} }
+  scanner = new Html5Qrcode("reader");
+  scanner.start({facingMode:"environment"}, {fps:10, qrbox:{width:260,height:180}},
+    code=>handleScan(code),
+    ()=>{}
+  ).catch(e=>toast("Camera error: "+e));
+}
+function stopScanner(){ if(scanner){ scanner.stop().catch(()=>{}); } }
+document.getElementById("startScan").onclick=startScanner;
+document.getElementById("stopScan").onclick=stopScanner;
+document.getElementById("manualBtn").onclick=()=>{
+  const c = prompt("Enter barcode / QR code:"); if(c) handleScan(c.trim());
+};
+
+function handleScan(code){
+  const now = Date.now();
+  if(code===lastCode && now-lastTime<2500) return;
+  lastCode=code; lastTime=now;
+  const item = S.inventory[code];
+  if(item){
+    if(item.stock<=0){ toast(`${item.name} is OUT OF STOCK`); return; }
+    item.stock -= 1;
+    S.log.unshift({time:new Date().toISOString(), code, name:item.name, price:item.price});
+    save();
+    toast(`Checked out: ${item.name}`);
+    notifyOwner(item);
+    renderScannerStats();
+  } else {
+    openAdd(code);
+  }
+}
+
+// ---------- Email notification (FormSubmit, free, no backend) ----------
+function notifyOwner(item){
+  const email = S.settings.email;
+  if(!email){ console.warn("No notification email set."); return; }
+  const body = new FormData();
+  body.append("_subject", `[${S.settings.store}] Checkout: ${item.name}`);
+  body.append("_captcha","false");
+  body.append("_template","table");
+  body.append("Item", item.name);
+  body.append("Code", item.code);
+  body.append("Price", "$"+Number(item.price).toFixed(2));
+  body.append("Remaining stock", item.stock);
+  body.append("Time", new Date().toLocaleString());
+  fetch(`https://formsubmit.co/ajax/${encodeURIComponent(email)}`, {method:"POST",body})
+    .catch(()=>console.warn("Email send failed"));
+}
+
+// ---------- Add item ----------
+function openAdd(code=""){
+  document.getElementById("addCode").value = code;
+  document.getElementById("addName").value = "";
+  document.getElementById("addPrice").value = "0";
+  document.getElementById("addStock").value = "10";
+  document.getElementById("addTitle").textContent = code ? `New item for code ${code}` : "Add New Item";
+  document.getElementById("addModal").classList.add("show");
+}
+document.getElementById("addManualBtn").onclick=()=>openAdd("");
+document.getElementById("addSubmit").onclick=()=>{
+  const code = document.getElementById("addCode").value.trim();
+  const name = document.getElementById("addName").value.trim();
+  if(!code||!name){ toast("Code and name required"); return; }
+  S.inventory[code] = {
+    code, name,
+    price: parseFloat(document.getElementById("addPrice").value)||0,
+    stock: parseInt(document.getElementById("addStock").value)||0
+  };
+  save();
+  document.getElementById("addModal").classList.remove("show");
+  toast(`Saved ${name}`);
+  renderScannerStats(); renderOwner();
+};
+
+// ---------- Renders ----------
+function totalStock(){ return Object.values(S.inventory).reduce((a,b)=>a+b.stock,0); }
+function todayCount(){ const t=new Date().toDateString(); return S.log.filter(l=>new Date(l.time).toDateString()===t).length; }
+function totalSales(){ return S.log.reduce((a,b)=>a+(b.price||0),0); }
+
+function renderScannerStats(){
+  document.getElementById("sStock").textContent = totalStock();
+  document.getElementById("sUnique").textContent = Object.keys(S.inventory).length;
+  document.getElementById("sToday").textContent = todayCount();
+}
+
+let chartSales, chartStock;
+function renderOwner(){
+  document.getElementById("oStock").textContent = totalStock();
+  document.getElementById("oProducts").textContent = Object.keys(S.inventory).length;
+  document.getElementById("oSales").textContent = "$"+totalSales().toFixed(2);
+  document.getElementById("oOnline").textContent = 1;
+
+  // inventory table
+  const tb = document.getElementById("invTable"); tb.innerHTML="";
+  const items = Object.values(S.inventory);
+  if(!items.length){ tb.innerHTML=`<tr><td colspan="6" class="empty">No items yet. Scan a code or click "Add Item".</td></tr>`; }
+  items.forEach(i=>{
+    const status = i.stock<=0?'<span class="pill low">Out</span>':i.stock<5?'<span class="pill low">Low</span>':i.stock<15?'<span class="pill mid">OK</span>':'<span class="pill ok">Healthy</span>';
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${i.code}</td><td>${i.name}</td><td>$${i.price.toFixed(2)}</td><td>${i.stock}</td><td>${status}</td>
+      <td><button class="btn ghost" data-edit="${i.code}">Edit</button> <button class="btn ghost" data-del="${i.code}">Delete</button></td>`;
+    tb.appendChild(tr);
+  });
+  tb.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{ const i=S.inventory[b.dataset.edit]; openAdd(i.code);
+    document.getElementById("addName").value=i.name;document.getElementById("addPrice").value=i.price;document.getElementById("addStock").value=i.stock;});
+  tb.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{ if(confirm("Delete this item?")){delete S.inventory[b.dataset.del];save();renderOwner();}});
+
+  // log
+  const lt = document.getElementById("logTable"); lt.innerHTML="";
+  if(!S.log.length){ lt.innerHTML=`<tr><td colspan="4" class="empty">No checkouts yet.</td></tr>`; }
+  S.log.slice(0,30).forEach(l=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML=`<td>${new Date(l.time).toLocaleString()}</td><td>${l.code}</td><td>${l.name}</td><td>$${(l.price||0).toFixed(2)}</td>`;
+    lt.appendChild(tr);
+  });
+
+  // charts
+  const days=[],vals=[];
+  for(let i=13;i>=0;i--){
+    const d=new Date();d.setDate(d.getDate()-i);
+    const k=d.toDateString();
+    days.push(d.toLocaleDateString(undefined,{month:"short",day:"numeric"}));
+    vals.push(S.log.filter(l=>new Date(l.time).toDateString()===k).reduce((a,b)=>a+(b.price||0),0));
+  }
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  if(chartSales) chartSales.destroy();
+  chartSales = new Chart(document.getElementById("chartSales"),{
+    type:"line",data:{labels:days,datasets:[{label:"Sales $",data:vals,borderColor:accent,backgroundColor:accent+"33",tension:.3,fill:true}]},
+    options:{plugins:{legend:{display:false}},scales:{x:{ticks:{color:"#9aa3b2"}},y:{ticks:{color:"#9aa3b2"}}}}
+  });
+  if(chartStock) chartStock.destroy();
+  chartStock = new Chart(document.getElementById("chartStock"),{
+    type:"bar",data:{labels:items.map(i=>i.name),datasets:[{label:"Stock",data:items.map(i=>i.stock),backgroundColor:accent}]},
+    options:{plugins:{legend:{display:false}},scales:{x:{ticks:{color:"#9aa3b2"}},y:{ticks:{color:"#9aa3b2"}}}}
+  });
+}
+
+function renderSettings(){
+  document.getElementById("setEmail").value = S.settings.email;
+  document.getElementById("setStore").value = S.settings.store;
+  renderThemes();
+}
+document.getElementById("saveSettings").onclick=()=>{
+  S.settings.email = document.getElementById("setEmail").value.trim();
+  S.settings.store = document.getElementById("setStore").value.trim() || "My Store";
+  save(); toast("Settings saved");
+};
+document.getElementById("changePin").onclick=()=>{
+  const a=document.getElementById("newPin").value, b=document.getElementById("newPin2").value;
+  if(!a||a.length<4){ toast("PIN must be at least 4 digits"); return; }
+  if(a!==b){ toast("PINs don't match"); return; }
+  S.settings.pin=a; save();
+  document.getElementById("newPin").value=""; document.getElementById("newPin2").value="";
+  toast("PIN updated");
+};
+document.getElementById("exportBtn").onclick=()=>{
+  const blob = new Blob([JSON.stringify(S,null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="stockly-backup.json"; a.click();
+};
+document.getElementById("resetBtn").onclick=()=>{
+  if(confirm("Erase ALL inventory, logs, and settings?")){ localStorage.removeItem("stockly"); location.reload(); }
+};
+
+// init
+applyTheme(S.settings.theme);
+renderScannerStats();
+</script>
+</body>
+</html>
